@@ -90,7 +90,8 @@
   const savePath = $derived(folder ? folder.replace(/[\\/]+$/, "") + "\\" + fileName : fileName);
   function editPath(value: string) {
     const cut = Math.max(value.lastIndexOf("\\"), value.lastIndexOf("/"));
-    if (cut >= 0) { folder = value.slice(0, cut); fileName = value.slice(cut + 1); folderEdited = true; } else fileName = value;
+    // "D:\file.exe" leaves "D:", which Windows reads as a relative path: the drive's root is "D:\\".
+    if (cut >= 0) { folder = value.slice(0, cut).replace(/^([A-Za-z]:)$/, "$1\\"); fileName = value.slice(cut + 1); folderEdited = true; } else fileName = value;
     nameEdited = true;
   }
   async function browse() {

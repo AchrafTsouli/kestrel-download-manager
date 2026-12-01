@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// A folder typed or chosen by the user, as a full path. A bare drive (`D:`, what is left when a file is
+/// saved at the root of a drive) means that drive's root: on its own Windows reads it as "the current
+/// folder on D:", which is not a full path. Relative paths give `None`.
+pub fn chosen_folder(text: &str) -> Option<PathBuf> {
+    let text = text.trim();
+    let bytes = text.as_bytes();
+    let path = if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' { PathBuf::from(format!("{text}\\")) } else { PathBuf::from(text) };
+    path.is_absolute().then_some(path)
+}
+
+/// The folder asked for, else the fallback; a folder that was asked for but is not a full path is
+/// refused rather than silently replaced (the file would land on another drive).
+fn asked_folder(asked: Option<&String>, fallback: impl FnOnce() -> PathBuf) -> Result<PathBuf, String> {
+    match asked.map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        Some(text) => chosen_folder(text).ok_or_else(|| format!("\"{text}\" is not a full folder path (for example D:\\Downloads).")),
+        None => Ok(fallback()),
+    }
+}
+
 impl Manager {
 
     pub fn folder_for(&self, category: &str) -> PathBuf {
@@ -67,8 +86,8 @@ impl Manager {
                 probe.category = rule.category.trim().to_string();
                 probe.folder = self.folder_for(&probe.category).to_string_lossy().into_owned();
             }
-            if Path::new(rule.folder.trim()).is_absolute() {
-                probe.folder = rule.folder.trim().to_string();
+            if let Some(folder) = chosen_folder(&rule.folder) {
+                probe.folder = folder.to_string_lossy().into_owned();
             }
         }
         probe
@@ -130,9 +149,9 @@ impl Manager {
             Some(_) => "Video".to_string(),
             None => category_for(&name).to_string(),
         });
-        let folder = request.folder.as_ref().map(PathBuf::from).filter(|p| p.is_absolute())
-            .or_else(|| rule_text(|r| &r.folder).map(PathBuf::from).filter(|p| p.is_absolute()))
-            .unwrap_or_else(|| self.folder_for(&category));
+        let folder = asked_folder(request.folder.as_ref(), || {
+            rule_text(|r| &r.folder).and_then(|t| chosen_folder(&t)).unwrap_or_else(|| self.folder_for(&category))
+        })?;
         std::fs::create_dir_all(&folder).map_err(|e| format!("The folder could not be created: {e}"))?;
         // A file of that name already there: a numbered copy, overwrite it, or leave it.
         let plain = folder.join(&name);
@@ -190,7 +209,7 @@ impl Manager {
         if let Some(existing) = self.records.lock().iter().find(|r| matches!(&r.kind, Kind::Torrent { selection: s } if s.info_hash == selection.info_hash) && r.status != Status::Completed) {
             return Err(format!("This torrent is already in the list as {}.", existing.name()));
         }
-        let folder = request.folder.as_ref().map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| self.settings.read().download_dir.join("Torrents"));
+        let folder = asked_folder(request.folder.as_ref(), || self.settings.read().download_dir.join("Torrents"))?;
         std::fs::create_dir_all(&folder).map_err(|e| format!("The folder could not be created: {e}"))?;
         let settings = self.settings.read().clone();
         let start = request.start.clone().unwrap_or_else(|| "now".into());
@@ -225,5 +244,21 @@ impl Manager {
         self.emit(&id);
         if start == "now" { self.run(&id) } else { self.schedule() }
         Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bare_drive_is_its_root_and_relative_folders_are_refused() {
+        assert_eq!(chosen_folder("D:"), Some(PathBuf::from("D:\\")));
+        assert_eq!(chosen_folder(r" D:\Downloads "), Some(PathBuf::from(r"D:\Downloads")));
+        assert_eq!(chosen_folder("Downloads"), None);
+        assert_eq!(chosen_folder("D:Downloads"), None);
+        assert!(asked_folder(Some(&"Downloads".to_string()), || PathBuf::from("C:/x")).is_err(), "never silently put on another drive");
+        assert_eq!(asked_folder(Some(&String::new()), || PathBuf::from("C:/x")).unwrap(), PathBuf::from("C:/x"));
+        assert_eq!(asked_folder(Some(&"E:".to_string()), || PathBuf::from("C:/x")).unwrap(), PathBuf::from("E:\\"));
     }
 }

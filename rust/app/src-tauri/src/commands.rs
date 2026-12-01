@@ -133,9 +133,9 @@ pub(crate) struct StartChoice {
 #[tauri::command]
 pub(crate) async fn confirm_pending(app: AppHandle, manager: Mgr<'_>, windows: State<'_, Windows>, choice: StartChoice) -> Result<String, String> {
     let pending = windows.pending.lock().get(&choice.pending_id).cloned().ok_or("This download was already added or cancelled.")?;
-    if choice.remember && std::path::Path::new(&choice.folder).is_absolute() && manager.folder_for(&choice.category) != std::path::Path::new(&choice.folder) {
+    if let Some(folder) = crate::manager::chosen_folder(&choice.folder).filter(|f| choice.remember && manager.folder_for(&choice.category) != *f) {
         let mut settings = manager.settings();
-        settings.category_dirs.insert(choice.category.clone(), choice.folder.clone().into());
+        settings.category_dirs.insert(choice.category.clone(), folder);
         manager.save_settings(settings)?;
     }
     let start = if choice.start == "queue" { "queue".to_string() } else { choice.start.clone() };
@@ -332,7 +332,7 @@ pub(crate) async fn confirm_torrent(app: AppHandle, manager: Mgr<'_>, windows: S
     if chosen.is_empty() {
         return Err("Choose at least one file.".into());
     }
-    if !std::path::Path::new(&choice.folder).is_absolute() {
+    if crate::manager::chosen_folder(&choice.folder).is_none() {
         return Err("Choose a folder to save the torrent in.".into());
     }
     let selection = kestrel_torrent::Selection {

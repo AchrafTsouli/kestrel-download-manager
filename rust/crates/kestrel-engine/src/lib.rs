@@ -436,7 +436,9 @@ impl Engine {
         }
         if let (Some(total), Some(free)) = (total, file::available_space(&job.destination))
             && free < total.saturating_sub(job.resume.written()) {
-                return Err(Error::new(ErrorKind::DiskSpace, "Not enough free disk space for this file."));
+                let drive = job.destination.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+                let needed = total.saturating_sub(job.resume.written());
+                return Err(Error::new(ErrorKind::DiskSpace, format!("Not enough free space on {drive} ({} needed, {} free).", megabytes(needed), megabytes(free))));
             }
         let part = file::PartFile::open(&file::part_path(&job.destination), total, !resuming)?;
         self.run_workers(job, &part, connections, events.clone(), cancel.clone()).await?;
@@ -811,6 +813,12 @@ async fn read_some(mut response: reqwest::Response, max: usize) -> Vec<u8> {
     }
     body.truncate(max);
     body
+}
+
+/// A size for messages: "36.7 MB", "1.2 GB".
+fn megabytes(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_048_576.0;
+    if mb >= 1024.0 { format!("{:.1} GB", mb / 1024.0) } else { format!("{mb:.1} MB") }
 }
 
 /// A strong or weak entity tag as HTTP defines it: quoted (`"abc"`, `W/"abc"`).

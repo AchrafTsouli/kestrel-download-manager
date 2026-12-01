@@ -17,6 +17,7 @@ use crate::model::{Kind, LiveInfo, MAIN_QUEUE, Record, Settings, Status, View, c
 
 mod actions;
 mod add;
+pub use add::chosen_folder;
 mod media;
 use media::video_tools_directory;
 mod rules;
